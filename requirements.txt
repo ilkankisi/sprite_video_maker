@@ -4,3 +4,4 @@ moviepy
 imageio-ffmpeg
 opencv-python-headless
 numpy
+pygame

@@ -138,10 +138,13 @@ def _probe_with_ffprobe(ffprobe: str, path: Path) -> MediaInfo:
 
 
 _DURATION_RE = re.compile(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)")
+_VIDEO_SIZE_RE = re.compile(r"Video:.*?\s(\d{2,5})x(\d{2,5})")
+_FPS_RE = re.compile(r"(\d+(?:\.\d+)?)\s*fps")
+_SAMPLE_RATE_RE = re.compile(r"(\d+)\s*Hz")
 
 
 def _probe_with_ffmpeg(ffmpeg: str, path: Path) -> MediaInfo:
-    """FFprobe yoksa `ffmpeg -i` stderr çıktısından süreyi ayrıştırır."""
+    """FFprobe yoksa `ffmpeg -i` stderr çıktısından metadata ayrıştırır."""
     result = subprocess.run(
         [ffmpeg, "-i", str(path)],
         capture_output=True,
@@ -155,11 +158,24 @@ def _probe_with_ffmpeg(ffmpeg: str, path: Path) -> MediaInfo:
 
     hours, minutes, seconds = match.groups()
     duration = int(hours) * 3600 + int(minutes) * 60 + float(seconds)
-    return MediaInfo(
+    info = MediaInfo(
         duration=duration,
         has_video="Video:" in stderr,
         has_audio="Audio:" in stderr,
     )
+    if info.has_video:
+        size_match = _VIDEO_SIZE_RE.search(stderr)
+        if size_match:
+            info.width = int(size_match.group(1))
+            info.height = int(size_match.group(2))
+        fps_match = _FPS_RE.search(stderr)
+        if fps_match:
+            info.fps = float(fps_match.group(1))
+    if info.has_audio:
+        rate_match = _SAMPLE_RATE_RE.search(stderr)
+        if rate_match:
+            info.sample_rate = int(rate_match.group(1))
+    return info
 
 
 def probe_media(path: Path) -> MediaInfo:

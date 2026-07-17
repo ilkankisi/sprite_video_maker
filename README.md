@@ -6,11 +6,18 @@ Sprite sheet’i kolon/satıra göre parçalara ayırır, her parçayı dosyaya 
 
 1. **Sprite Sheet → Video**: sprite sheet'ten video üretir.
 2. **Video Birleştir**: videoları uç uca ekler.
-3. **Video + Ses**: bir video ile bir ses dosyasını timeline üzerinde birleştirir.
+3. **Video + Ses**: birden çok video (uç uca) ve ses (istenirse iç içe) dosyasını
+   timeline üzerinde birleştirir.
    Kartlar sürüklenerek başlangıç zamanı, sağ kenardan çekiştirilerek süre değiştirilir.
    Kart kısalırsa medya hızlanır, uzarsa yavaşlar (`hız = orijinal süre / timeline süresi`).
    Ses hızı FFmpeg `atempo` ile pitch korunarak değişir; çıktı MP4 (H.264 + AAC) olur.
    FFmpeg PATH'te aranır; yoksa `tools/ffmpeg.exe` veya `imageio-ffmpeg` kullanılır.
+   Gömülü önizleme sesli çalışır (senkron kontrolü için); ses için `pygame` gerekir.
+
+> **Not:** Uygulamayı `.venv` aktifken (`.\.venv\Scripts\Activate.ps1`) veya doğrudan
+> venv Python'ı ile (`.\.venv\Scripts\python.exe app.py`) çalıştırın. Sistem Python'ı
+> ile çalıştırılırsa bağımlılıklar (özellikle önizleme sesi için `pygame`) eksik olabilir;
+> bu durumda oynatıcıda "Ses çalınamıyor" uyarısı görünür.
 
 ## Akış
 

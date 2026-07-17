@@ -10,13 +10,16 @@ from PIL import Image
 
 from src.config import DEFAULT_SPLIT_MODE
 from src.file_utils import clear_directory, ensure_directory, sanitize_stem
-from src.frame_scaler import normalize_frames_to_video_size
+from src.frame_scaler import (
+    even_floor_dimensions,
+    normalize_frames_to_video_size,
+    trim_white_borders,
+)
 from src.sprite_processor import (
     SpriteInspection,
     SpriteLayout,
     SpriteProcessingError,
     create_debug_grid,
-    ensure_even_dimensions,
     inspect_sprite_sheet,
     load_sprite_sheet,
     save_frames,
@@ -137,15 +140,18 @@ def run_pipeline(
             f"Frame count mismatch: got {len(split.frames)}, expected {expected_frames}."
         )
 
-    # Codec için ortak çift boyut; içerik crop edilmez, sadece pad.
-    video_w = max(frame.width for frame in split.frames)
-    video_h = max(frame.height for frame in split.frames)
-    even_w, even_h = ensure_even_dimensions((video_w, video_h))
+    report(0.26, "Beyaz kenar kalıntıları temizleniyor...")
+    trimmed = [trim_white_borders(frame) for frame in split.frames]
+
+    # Codec için ortak çift boyut; beyaz padding yerine merkez kırpma.
+    video_w = min(frame.width for frame in trimmed)
+    video_h = min(frame.height for frame in trimmed)
+    even_w, even_h = even_floor_dimensions((video_w, video_h))
 
     report(0.30, f"Parçalar dosyaya yazılıyor → {frames_dir.name}/...")
     clear_directory(frames_dir)
-    padded = normalize_frames_to_video_size(split.frames, (even_w, even_h))
-    frame_paths = save_frames(padded, frames_dir)
+    normalized = normalize_frames_to_video_size(trimmed, (even_w, even_h))
+    frame_paths = save_frames(normalized, frames_dir)
     if len(frame_paths) != expected_frames:
         raise SpriteProcessingError(
             f"Diskteki frame sayısı hatalı: {len(frame_paths)} != {expected_frames}."

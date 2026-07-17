@@ -1,0 +1,6 @@
+1. empty_sprite_sheet.drawio.png
+2. previous_final_frame.png
+3. character_reference_carrot.png
+4. child_reference_1.png
+5. child_reference_2.png
+6. Yeni sahneye göre doldurulmuş prompt

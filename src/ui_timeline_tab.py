@@ -18,15 +18,24 @@ from src.ffmpeg_utils import (
     find_ffmpeg,
     probe_media,
 )
+from src.audio_panel import AudioPanel
 from src.file_utils import ensure_directory, ensure_mp4_extension, open_path
 from src.media_visuals import TEMP_DIR, generate_thumbnails, generate_waveform_peaks
+from src.preview_player import PreviewPlayer
 from src.timeline_canvas import TimelineCanvas
-from src.timeline_export import ExportError, build_export_command, run_export
+from src.timeline_export import (
+    ExportError,
+    build_export_command,
+    extract_preview_audio,
+    run_export,
+)
 from src.timeline_models import (
     MEDIA_TYPE_AUDIO,
     MEDIA_TYPE_VIDEO,
     TimelineClip,
     clamp_timeline_duration,
+    pack_sequentially,
+    split_audio_clip,
     total_timeline_duration,
 )
 
@@ -39,7 +48,7 @@ DEFAULT_ZOOM = 100.0
 
 
 class TimelineTab(ctk.CTkFrame):
-    """Bir video ve bir ses kartını timeline üzerinde birleştirme arayüzü."""
+    """Birden çok video ve ses kartını timeline üzerinde birleştirme arayüzü."""
 
     def __init__(
         self,
@@ -53,9 +62,8 @@ class TimelineTab(ctk.CTkFrame):
         self.default_output_dir = default_output_dir
         self._set_busy = set_busy
 
-        self.video_clip: Optional[TimelineClip] = None
-        self.audio_clip: Optional[TimelineClip] = None
-        self.video_info: Optional[MediaInfo] = None
+        # Dosya başına probe önbelleği; base info = ilk video klibinin bilgisi.
+        self._media_infos: dict[Path, MediaInfo] = {}
         self.output_dir = default_output_dir
         self.last_output_path: Optional[Path] = None
         self._is_processing = False
@@ -72,6 +80,21 @@ class TimelineTab(ctk.CTkFrame):
         self._build_ui()
         self._update_status_from_state()
 
+    @property
+    def video_clips(self) -> list[TimelineClip]:
+        return self.timeline.video_clips
+
+    @property
+    def audio_clips(self) -> list[TimelineClip]:
+        return self.timeline.audio_clips
+
+    @property
+    def base_video_info(self) -> Optional[MediaInfo]:
+        """Export hedef çözünürlük/fps kaynağı: ilk video klibinin bilgisi."""
+        if not self.video_clips:
+            return None
+        return self._media_infos.get(self.video_clips[0].file_path)
+
     # ------------------------------------------------------------------ #
     # UI kurulumu
     # ------------------------------------------------------------------ #
@@ -84,7 +107,7 @@ class TimelineTab(ctk.CTkFrame):
         # --- 1. Medya ekleme ---
         media_card = self._make_card(container, "1. Medya Ekle")
         media_card.grid(row=0, column=0, sticky="ew", pady=(0, 10))
-        media_card.grid_columnconfigure((0, 1, 2), weight=1)
+        media_card.grid_columnconfigure((0, 1, 2, 3), weight=1)
 
         self.add_video_btn = ctk.CTkButton(
             media_card, text="Video Ekle", command=self._add_video
@@ -96,19 +119,30 @@ class TimelineTab(ctk.CTkFrame):
         )
         self.add_audio_btn.grid(row=1, column=1, sticky="ew", padx=4, pady=(0, 8))
 
+        self.pack_videos_btn = ctk.CTkButton(
+            media_card,
+            text="Videoları Uç Uca Diz",
+            command=self._pack_videos,
+            state="disabled",
+        )
+        self.pack_videos_btn.grid(row=1, column=2, sticky="ew", padx=4, pady=(0, 8))
+
         self.fit_audio_btn = ctk.CTkButton(
             media_card,
             text="Sesi Videoya Uydur",
             command=self._fit_audio_to_video,
             state="disabled",
         )
-        self.fit_audio_btn.grid(row=1, column=2, sticky="ew", padx=(4, 12), pady=(0, 8))
+        self.fit_audio_btn.grid(row=1, column=3, sticky="ew", padx=(4, 12), pady=(0, 8))
 
         self.media_info_label = ctk.CTkLabel(
             media_card,
             text=(
+                "Birden çok video (uç uca) ve ses (istenirse iç içe) eklenebilir. "
                 "Kartı gövdesinden sürükleyerek başlangıcı, sağ kenarından "
-                "çekiştirerek süreyi (ve hızı) değiştirin. Delete: seçili kartı kaldır."
+                "çekiştirerek süreyi (ve hızı) değiştirin. Yeni ses playhead "
+                "konumuna eklenir; çakışan sesler alt alta gösterilir ve "
+                "export'ta karıştırılır. Delete: seçili kartı kaldır."
             ),
             text_color=("gray20", "gray70"),
             anchor="w",
@@ -116,12 +150,32 @@ class TimelineTab(ctk.CTkFrame):
             justify="left",
         )
         self.media_info_label.grid(
-            row=2, column=0, columnspan=3, sticky="ew", padx=12, pady=(0, 12)
+            row=2, column=0, columnspan=4, sticky="ew", padx=12, pady=(0, 12)
         )
 
-        # --- 2. Timeline ---
-        timeline_card = self._make_card(container, "2. Timeline")
-        timeline_card.grid(row=1, column=0, sticky="ew", pady=(0, 10))
+        # --- 2. Önizleme ---
+        preview_card = self._make_card(container, "2. Önizleme")
+        preview_card.grid(row=1, column=0, sticky="ew", pady=(0, 10))
+        preview_card.grid_columnconfigure(0, weight=1)
+
+        self.player = PreviewPlayer(
+            preview_card,
+            on_time_changed=self._on_player_time_changed,
+        )
+        self.player.grid(row=1, column=0, sticky="ew", padx=12, pady=(0, 8))
+
+        self.update_preview_btn = ctk.CTkButton(
+            preview_card,
+            text="Önizlemeyi Güncelle",
+            command=self._start_preview,
+        )
+        self.update_preview_btn.grid(
+            row=2, column=0, sticky="w", padx=12, pady=(0, 12)
+        )
+
+        # --- 3. Timeline ---
+        timeline_card = self._make_card(container, "3. Timeline")
+        timeline_card.grid(row=2, column=0, sticky="ew", pady=(0, 10))
         timeline_card.grid_columnconfigure(0, weight=1)
 
         canvas_frame = ctk.CTkFrame(timeline_card, fg_color="transparent")
@@ -132,6 +186,8 @@ class TimelineTab(ctk.CTkFrame):
             canvas_frame,
             on_change=self._on_timeline_change,
             on_delete=self._on_clip_delete,
+            on_seek=self._on_timeline_seek,
+            on_select=self._on_clip_select,
         )
         self.timeline.grid(row=0, column=0, sticky="ew")
 
@@ -158,9 +214,17 @@ class TimelineTab(ctk.CTkFrame):
         self.duration_label = ctk.CTkLabel(zoom_row, text="Toplam: 0.00s")
         self.duration_label.grid(row=0, column=2, padx=(12, 0))
 
-        # --- 3. Çıktı ---
-        output_card = self._make_card(container, "3. Çıktı")
-        output_card.grid(row=2, column=0, sticky="ew", pady=(0, 10))
+        # --- 4. Ses Paneli ---
+        audio_card = self._make_card(container, "4. Ses Paneli")
+        audio_card.grid(row=3, column=0, sticky="ew", pady=(0, 10))
+        audio_card.grid_columnconfigure(0, weight=1)
+
+        self.audio_panel = AudioPanel(audio_card, on_split=self._on_audio_split)
+        self.audio_panel.grid(row=1, column=0, sticky="ew", padx=12, pady=(0, 12))
+
+        # --- 5. Çıktı ---
+        output_card = self._make_card(container, "5. Çıktı")
+        output_card.grid(row=4, column=0, sticky="ew", pady=(0, 10))
         output_card.grid_columnconfigure(0, weight=1)
 
         ctk.CTkLabel(output_card, text="Çıktı dosya adı").grid(
@@ -188,16 +252,8 @@ class TimelineTab(ctk.CTkFrame):
 
         # --- Aksiyon butonları ---
         actions = ctk.CTkFrame(container, fg_color="transparent")
-        actions.grid(row=3, column=0, sticky="ew", pady=(0, 10))
-        actions.grid_columnconfigure((0, 1), weight=1)
-
-        self.preview_btn = ctk.CTkButton(
-            actions,
-            text="Önizleme Oluştur ve Aç",
-            command=self._start_preview,
-            height=42,
-        )
-        self.preview_btn.grid(row=0, column=0, sticky="ew", padx=(0, 6))
+        actions.grid(row=5, column=0, sticky="ew", pady=(0, 10))
+        actions.grid_columnconfigure(0, weight=1)
 
         self.export_btn = ctk.CTkButton(
             actions,
@@ -206,10 +262,10 @@ class TimelineTab(ctk.CTkFrame):
             height=42,
             font=ctk.CTkFont(size=15, weight="bold"),
         )
-        self.export_btn.grid(row=0, column=1, sticky="ew", padx=(6, 0))
+        self.export_btn.grid(row=0, column=0, sticky="ew")
 
         open_row = ctk.CTkFrame(container, fg_color="transparent")
-        open_row.grid(row=4, column=0, sticky="ew", pady=(0, 10))
+        open_row.grid(row=6, column=0, sticky="ew", pady=(0, 10))
         open_row.grid_columnconfigure((0, 1, 2), weight=1)
 
         self.cancel_btn = ctk.CTkButton(
@@ -240,7 +296,7 @@ class TimelineTab(ctk.CTkFrame):
 
         # --- Durum ---
         status_card = self._make_card(container, "Durum")
-        status_card.grid(row=5, column=0, sticky="ew", pady=(0, 4))
+        status_card.grid(row=7, column=0, sticky="ew", pady=(0, 4))
         status_card.grid_columnconfigure(0, weight=1)
 
         self.progress = ctk.CTkProgressBar(status_card)
@@ -264,10 +320,13 @@ class TimelineTab(ctk.CTkFrame):
             for btn in (
                 self.add_video_btn,
                 self.add_audio_btn,
-                self.preview_btn,
+                self.update_preview_btn,
                 self.export_btn,
             ):
                 btn.configure(state="disabled")
+
+        # Space: önizlemeyi oynat/duraklat (odak bir giriş alanında değilken).
+        self.winfo_toplevel().bind("<space>", self._on_space_key, add="+")
 
     def _make_card(self, parent: ctk.CTkBaseClass, title: str) -> ctk.CTkFrame:
         card = ctk.CTkFrame(parent, corner_radius=10)
@@ -311,22 +370,27 @@ class TimelineTab(ctk.CTkFrame):
             )
             return
 
-        self.video_info = info
-        self.video_clip = TimelineClip(
+        self._media_infos[path] = info
+        # Yeni video, video track'inin en sonuna (son klibin bitişine) yerleşir.
+        start = max((clip.timeline_end for clip in self.video_clips), default=0.0)
+        clip = TimelineClip(
             file_path=path,
             media_type=MEDIA_TYPE_VIDEO,
             original_duration=info.duration,
+            timeline_start=start,
         )
-        self.timeline.set_video_clip(self.video_clip)
+        self.timeline.add_clip(clip)
         self._update_status_from_state()
         self._set_status(
-            f"Video eklendi: {path.name} ({info.duration:.2f}s"
+            f"Video eklendi ({len(self.video_clips)}. klip): {path.name} "
+            f"({info.duration:.2f}s"
             + (f", {info.width}x{info.height}" if info.width else "")
-            + ")"
+            + f"), başlangıç {start:.2f}s"
         )
-        threading.Thread(
-            target=self._load_thumbnails, args=(path, info.duration), daemon=True
-        ).start()
+        if not self.timeline.has_thumbnails(path):
+            threading.Thread(
+                target=self._load_thumbnails, args=(path, info.duration), daemon=True
+            ).start()
 
     def _add_audio(self) -> None:
         file_path = filedialog.askopenfilename(
@@ -356,17 +420,25 @@ class TimelineTab(ctk.CTkFrame):
             )
             return
 
-        self.audio_clip = TimelineClip(
+        self._media_infos[path] = info
+        # Yeni ses playhead konumuna eklenir; iç içe (çakışık) yerleşim serbest.
+        start = max(0.0, self.timeline.playhead_time)
+        clip = TimelineClip(
             file_path=path,
             media_type=MEDIA_TYPE_AUDIO,
             original_duration=info.duration,
+            timeline_start=start,
         )
-        self.timeline.set_audio_clip(self.audio_clip)
+        self.timeline.add_clip(clip)
         self._update_status_from_state()
-        self._set_status(f"Ses eklendi: {path.name} ({info.duration:.2f}s)")
-        threading.Thread(
-            target=self._load_waveform, args=(path,), daemon=True
-        ).start()
+        self._set_status(
+            f"Ses eklendi ({len(self.audio_clips)}. klip): {path.name} "
+            f"({info.duration:.2f}s), başlangıç {start:.2f}s"
+        )
+        if not self.timeline.has_waveform(path):
+            threading.Thread(
+                target=self._load_waveform, args=(path,), daemon=True
+            ).start()
 
     def _load_thumbnails(self, path: Path, duration: float) -> None:
         try:
@@ -374,8 +446,8 @@ class TimelineTab(ctk.CTkFrame):
         except Exception:  # noqa: BLE001
             traceback.print_exc()
             return
-        if images and self.video_clip is not None and self.video_clip.file_path == path:
-            self.after(0, lambda: self.timeline.set_thumbnails(images))
+        if images and any(c.file_path == path for c in self.video_clips):
+            self.after(0, lambda: self.timeline.set_thumbnails(path, images))
 
     def _load_waveform(self, path: Path) -> None:
         try:
@@ -383,8 +455,14 @@ class TimelineTab(ctk.CTkFrame):
         except Exception:  # noqa: BLE001
             traceback.print_exc()
             return
-        if peaks and self.audio_clip is not None and self.audio_clip.file_path == path:
-            self.after(0, lambda: self.timeline.set_waveform(peaks))
+        if peaks and any(c.file_path == path for c in self.audio_clips):
+            self.after(0, lambda: self._apply_waveform(path, peaks))
+
+    def _apply_waveform(self, path: Path, peaks: list[float]) -> None:
+        self.timeline.set_waveform(path, peaks)
+        panel_clip = self.audio_panel.clip
+        if panel_clip is not None and panel_clip.file_path == path:
+            self.audio_panel.refresh(peaks)
 
     # ------------------------------------------------------------------ #
     # Timeline olayları
@@ -392,49 +470,111 @@ class TimelineTab(ctk.CTkFrame):
 
     def _on_timeline_change(self) -> None:
         self._update_duration_label()
+        if self.player.is_loaded:
+            self.player.mark_stale()
 
-    def _on_clip_delete(self, media_type: str) -> None:
-        if media_type == MEDIA_TYPE_VIDEO:
-            self.video_clip = None
-            self.video_info = None
-            self.timeline.set_video_clip(None)
-            self._set_status("Video kartı kaldırıldı.")
-        else:
-            self.audio_clip = None
-            self.timeline.set_audio_clip(None)
-            self._set_status("Ses kartı kaldırıldı.")
+    def _on_timeline_seek(self, seconds: float) -> None:
+        if self.player.is_loaded:
+            self.player.seek(seconds)
+
+    def _on_player_time_changed(self, seconds: float) -> None:
+        self.timeline.set_playhead_time(seconds)
+
+    def _on_space_key(self, event: tk.Event) -> str | None:
+        # Yazı alanlarında boşluk tuşuna karışma.
+        widget_class = getattr(event.widget, "winfo_class", lambda: "")()
+        if widget_class in ("Entry", "Text", "TEntry"):
+            return None
+        if not self.winfo_viewable() or not self.player.is_loaded:
+            return None
+        self.player.toggle_play()
+        return "break"
+
+    def _on_clip_delete(self, clip: TimelineClip) -> None:
+        self.timeline.remove_clip(clip)
+        kind = "Video" if clip.media_type == MEDIA_TYPE_VIDEO else "Ses"
+        self._set_status(f"{kind} kartı kaldırıldı: {clip.file_path.name}")
         self._update_status_from_state()
+
+    def _on_clip_select(self, clip: Optional[TimelineClip]) -> None:
+        if clip is not None and clip.media_type == MEDIA_TYPE_AUDIO:
+            self.audio_panel.load(clip, self.timeline.get_waveform(clip.file_path))
+        else:
+            self.audio_panel.load(None, None)
+
+    def _on_audio_split(self, clip: TimelineClip, source_offset: float) -> None:
+        try:
+            second = split_audio_clip(clip, source_offset)
+        except ValueError as exc:
+            messagebox.showwarning("Bölünemedi", str(exc))
+            return
+        self.timeline.audio_clips.append(second)
+        self.timeline.set_selected(clip)
+        self.timeline.redraw()
+        self._on_timeline_change()
+        # Panel ilk parçayı seçili tutar; dilim bilgisi güncellenir.
+        self.audio_panel.load(clip, self.timeline.get_waveform(clip.file_path))
+        self._set_status(
+            f"Ses bölündü: {clip.timeline_duration:.2f}s / "
+            f"{second.timeline_duration:.2f}s ({clip.file_path.name})"
+        )
 
     def _on_zoom_change(self, value: float) -> None:
         self.timeline.set_zoom(float(value))
 
-    def _fit_audio_to_video(self) -> None:
-        if self.video_clip is None or self.audio_clip is None:
+    def _pack_videos(self) -> None:
+        if len(self.video_clips) < 2:
             return
-        self.audio_clip.timeline_start = self.video_clip.timeline_start
-        self.audio_clip.timeline_duration = clamp_timeline_duration(
-            self.audio_clip, self.video_clip.timeline_duration
+        pack_sequentially(self.video_clips)
+        self.timeline.redraw()
+        self._on_timeline_change()
+        self._set_status(f"{len(self.video_clips)} video uç uca dizildi.")
+
+    def _fit_audio_to_video(self) -> None:
+        """Seçili (yoksa tek) ses klibini video track'inin tam aralığına uydurur."""
+        if not self.video_clips or not self.audio_clips:
+            return
+        selected = self.timeline.selected
+        if selected is not None and selected.media_type == MEDIA_TYPE_AUDIO:
+            audio = selected
+        elif len(self.audio_clips) == 1:
+            audio = self.audio_clips[0]
+        else:
+            messagebox.showinfo(
+                "Ses Seçin",
+                "Birden çok ses var; uydurmak istediğiniz ses kartını seçin.",
+            )
+            return
+
+        video_start = min(c.timeline_start for c in self.video_clips)
+        video_end = max(c.timeline_end for c in self.video_clips)
+        audio.timeline_start = video_start
+        audio.timeline_duration = clamp_timeline_duration(
+            audio, video_end - video_start
         )
         self.timeline.redraw()
-        self._update_duration_label()
+        self._on_timeline_change()
         self._set_status(
-            f"Ses videoya uyduruldu: süre {self.audio_clip.timeline_duration:.2f}s, "
-            f"hız {self.audio_clip.speed:.2f}x"
+            f"Ses video aralığına uyduruldu: süre {audio.timeline_duration:.2f}s, "
+            f"hız {audio.speed:.2f}x"
         )
 
     def _update_duration_label(self) -> None:
-        total = total_timeline_duration(self.video_clip, self.audio_clip)
+        total = total_timeline_duration(self.timeline.all_clips())
         self.duration_label.configure(text=f"Toplam: {total:.2f}s")
 
     def _update_status_from_state(self) -> None:
         self._update_duration_label()
-        has_both = self.video_clip is not None and self.audio_clip is not None
-        self.fit_audio_btn.configure(state="normal" if has_both else "disabled")
+        has_fit = bool(self.video_clips) and bool(self.audio_clips)
+        self.fit_audio_btn.configure(state="normal" if has_fit else "disabled")
+        self.pack_videos_btn.configure(
+            state="normal" if len(self.video_clips) >= 2 else "disabled"
+        )
         if self._ffmpeg_ok and not self._is_processing:
-            can_export = self.video_clip is not None
+            can_export = bool(self.video_clips)
             state = "normal" if can_export else "disabled"
             self.export_btn.configure(state=state)
-            self.preview_btn.configure(state=state)
+            self.update_preview_btn.configure(state=state)
 
     # ------------------------------------------------------------------ #
     # Export / önizleme
@@ -459,13 +599,16 @@ class TimelineTab(ctk.CTkFrame):
 
     def _start_preview(self) -> None:
         ensure_directory(TEMP_DIR)
+        # Oynatıcı dosyayı açık tutuyorsa FFmpeg üzerine yazamaz; önce bırak.
+        self.player.unload()
         output_path = TEMP_DIR / "timeline_preview.mp4"
         self._start_render(output_path, preview=True)
 
     def _start_render(self, output_path: Path, *, preview: bool) -> None:
         if self._is_processing:
             return
-        if self.video_clip is None or self.video_info is None:
+        base_info = self.base_video_info
+        if not self.video_clips or base_info is None:
             messagebox.showerror(
                 "Video Gerekli", "Dışa aktarmak için önce bir video ekleyin."
             )
@@ -473,9 +616,9 @@ class TimelineTab(ctk.CTkFrame):
 
         try:
             cmd = build_export_command(
-                self.video_clip,
-                self.audio_clip,
-                self.video_info,
+                list(self.video_clips),
+                list(self.audio_clips),
+                base_info,
                 output_path,
                 preview=preview,
             )
@@ -483,12 +626,12 @@ class TimelineTab(ctk.CTkFrame):
             messagebox.showerror("Export Hatası", str(exc))
             return
 
-        total = total_timeline_duration(self.video_clip, self.audio_clip)
+        total = total_timeline_duration(self.timeline.all_clips())
         self._is_processing = True
         self._cancel_event.clear()
         self._set_busy(True)
         self.export_btn.configure(state="disabled")
-        self.preview_btn.configure(state="disabled")
+        self.update_preview_btn.configure(state="disabled")
         self.cancel_btn.configure(state="normal")
         self.open_output_btn.configure(state="disabled")
         self.open_video_btn.configure(state="disabled")
@@ -512,7 +655,14 @@ class TimelineTab(ctk.CTkFrame):
     ) -> None:
         try:
             run_export(cmd, total, self._ui_progress, self._cancel_event)
-            self.after(0, lambda: self._on_render_success(output_path, preview))
+            ogg_path: Optional[Path] = None
+            if preview:
+                candidate = output_path.with_suffix(".ogg")
+                if extract_preview_audio(output_path, candidate):
+                    ogg_path = candidate
+            self.after(
+                0, lambda: self._on_render_success(output_path, preview, ogg_path)
+            )
         except ExportError as exc:
             self.after(0, lambda: self._on_render_error(str(exc)))
         except Exception as exc:  # noqa: BLE001
@@ -537,15 +687,20 @@ class TimelineTab(ctk.CTkFrame):
         self.cancel_btn.configure(state="disabled")
         self._update_status_from_state()
 
-    def _on_render_success(self, output_path: Path, preview: bool) -> None:
+    def _on_render_success(
+        self,
+        output_path: Path,
+        preview: bool,
+        ogg_path: Optional[Path] = None,
+    ) -> None:
         self._finish_processing()
         self.progress.set(1.0)
         if preview:
-            self._set_status(f"Önizleme hazır: {output_path}")
-            try:
-                open_path(output_path)
-            except OSError as exc:
-                messagebox.showerror("Açılamadı", f"Önizleme açılamadı: {exc}")
+            self.player.load(output_path, ogg_path)
+            self._set_status(
+                "Önizleme hazır. Oynat ile izleyin; cetvele tıklayarak "
+                "veya playhead'i sürükleyerek konum değiştirin."
+            )
         else:
             self.last_output_path = output_path
             self.open_output_btn.configure(state="normal")

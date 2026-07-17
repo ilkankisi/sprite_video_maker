@@ -1,0 +1,574 @@
+====================================================
+SCENE INPUT — WRITE YOUR TOPIC HERE
+====================================================
+
+SCENE TITLE:
+
+[Write the name of the new sprite-sheet scene]
+
+NEW SCENE SUMMARY:
+
+[Write only what must happen in this new sprite sheet]
+
+SCENE PURPOSE:
+
+[Write what emotion, event, or story development this scene must communicate]
+
+STARTING STATE:
+
+[Describe the exact visual state of Frame 1]
+
+ENDING STATE:
+
+[Describe the exact visual state of Frame 12]
+
+EMOTIONAL PROGRESSION:
+
+[Describe how each character’s emotion changes during the scene]
+
+CAMERA:
+
+[Static camera / pan / zoom / other camera instruction]
+
+CONNECTION TO NEXT SPRITE SHEET:
+
+[Describe the exact unfinished movement or final pose that must continue in the next sheet]
+
+CHARACTER REFERENCES:
+
+[Attach or describe the exact character references]
+
+ENVIRONMENT REFERENCE:
+
+[Attach or describe the exact environment reference]
+
+PREVIOUS FINAL FRAME REFERENCE:
+
+[Attach the previous sprite sheet’s final frame if this scene continues from an earlier scene]
+
+====================================================
+HIGHEST-PRIORITY NEW SCENE RULE
+====================================================
+
+The new scene written above is the only action sequence that must be animated.
+
+The supplied previous final frame, character references, and environment references are visual continuity references only.
+
+They control:
+
+- Character identity.
+- Character appearance.
+- Character scale.
+- Starting positions.
+- Starting body poses.
+- Camera framing.
+- Environment.
+- Lighting.
+- Perspective.
+- Visual style.
+
+They do not control the new action.
+
+Do not repeat, replay, restart, or reinterpret actions from the previous sprite sheet.
+
+The previous scene has already ended.
+
+Frame 1 must continue from the supplied previous final frame, but Frames 2–12 must perform only the new scene described above.
+
+Any action not included in the NEW SCENE SUMMARY or FRAME-BY-FRAME ACTION section must not be added.
+
+====================================================
+FIXED SPRITE-SHEET TEMPLATE
+====================================================
+
+Use the provided empty 4×3 sprite-sheet template as an immutable base image.
+
+This is an image-editing and inpainting task.
+
+Do not generate a new grid.
+
+Do not recreate the template.
+
+Use the supplied blank sprite-sheet image itself as the final base layout.
+
+Only fill the black interiors of the 12 cells.
+
+The completed output must remain one 4-column × 3-row sprite sheet containing exactly 12 frames.
+
+====================================================
+IMMUTABLE TEMPLATE RULE
+====================================================
+
+Preserve the supplied template exactly.
+
+Do not change:
+
+- Canvas dimensions.
+- Grid position.
+- Cell dimensions.
+- Outer white margins.
+- Horizontal white separators.
+- Vertical white separators.
+- White-line thickness.
+- White-line color.
+- The 4-column × 3-row structure.
+
+Do not:
+
+- Resize the template.
+- Crop the template.
+- Stretch the template.
+- Warp the template.
+- Rotate the template.
+- Reposition the grid.
+- Redraw the grid.
+- Replace the grid.
+- Add new separators.
+- Remove separators.
+- Paint over white pixels.
+
+Every white pixel in the supplied template is protected and must remain unchanged.
+
+====================================================
+STRICT BLACK-CELL MASKING
+====================================================
+
+Treat each black cell as an independent hard-clipped camera viewport.
+
+Artwork may exist only inside the black interior of its assigned cell.
+
+For every frame:
+
+- Fill only the black region.
+- Never paint over a white separator.
+- Never cover or soften the white borders.
+- Never allow artwork to cross into another cell.
+- Never merge neighboring cells.
+- Never create one continuous image across multiple cells.
+- Never place shadows, lighting, particles, motion blur, hair, clothing, limbs, props, or background elements over the white grid.
+
+If a character or object extends beyond a cell boundary:
+
+- Crop the outside portion exactly at the cell edge.
+- Do not shrink the character to force the whole body into view.
+- Do not distort the body.
+- Do not compress the pose.
+- Do not move the character unnaturally toward the center.
+- Do not continue the body part inside the neighboring cell.
+
+The cell boundary must behave like a real camera crop.
+
+====================================================
+FRAME ORDER
+====================================================
+
+Use standard reading order.
+
+Top row:
+
+- Cell 1 = Frame 1
+- Cell 2 = Frame 2
+- Cell 3 = Frame 3
+- Cell 4 = Frame 4
+
+Middle row:
+
+- Cell 5 = Frame 5
+- Cell 6 = Frame 6
+- Cell 7 = Frame 7
+- Cell 8 = Frame 8
+
+Bottom row:
+
+- Cell 9 = Frame 9
+- Cell 10 = Frame 10
+- Cell 11 = Frame 11
+- Cell 12 = Frame 12
+
+Fill all 12 cells.
+
+Do not add:
+
+- Frame numbers.
+- Labels.
+- Captions.
+- Arrows.
+- Text.
+- Speech bubbles.
+- Interface elements.
+- Watermarks.
+
+====================================================
+FRAME 1 CONTINUITY RULE
+====================================================
+
+If a previous final frame is supplied, Frame 1 must match it as closely as possible.
+
+Preserve in Frame 1:
+
+- Character positions.
+- Character scale.
+- Character orientation.
+- Body posture.
+- Arm positions.
+- Hand positions.
+- Leg positions.
+- Facial expressions.
+- Eye direction.
+- Distance between characters.
+- Camera framing.
+- Environment.
+- Lighting.
+- Shadows.
+- Perspective.
+- Visual style.
+
+Only minimal natural continuation is allowed in Frame 1, such as:
+
+- Subtle breathing.
+- Small eye movement.
+- Slight facial movement.
+- Tiny balance adjustment.
+
+Do not reset any character to a neutral pose.
+
+Do not restart the previous scene.
+
+Do not repeat a completed movement.
+
+====================================================
+NEW ACTION OVERRIDE
+====================================================
+
+From Frame 2 onward, animate only the new action described in this prompt.
+
+Do not use the previous image as a source for old actions.
+
+Do not repeat previous actions such as:
+
+- Entering the scene again.
+- Walking toward the same characters again.
+- Greeting again.
+- Waving again.
+- Repeating a previous conversation pose.
+- Repeating a previous emotional progression.
+- Repeating an earlier reveal.
+- Repeating an earlier exit.
+- Repeating an earlier reaction.
+
+The supplied previous frame defines where the new scene begins, not what the new scene does.
+
+====================================================
+CHARACTER IDENTITY LOCK
+====================================================
+
+Use the supplied character references as exact identity references.
+
+Preserve throughout all 12 frames:
+
+- Same face.
+- Same head shape.
+- Same body proportions.
+- Same height.
+- Same colors.
+- Same clothing.
+- Same accessories.
+- Same hairstyle or leaves.
+- Same eyes.
+- Same mouth design.
+- Same hands.
+- Same shoes.
+- Same materials and textures.
+
+Do not:
+
+- Redesign characters.
+- Simplify characters.
+- Replace characters.
+- Combine characters.
+- Change clothing.
+- Change body size.
+- Change age.
+- Change facial structure.
+- Swap character positions without instruction.
+- Add duplicate characters.
+- Remove characters without instruction.
+
+====================================================
+OBJECT CONTINUITY LOCK
+====================================================
+
+Any important object introduced in the scene must remain consistent.
+
+Preserve:
+
+- Same object count.
+- Same size.
+- Same shape.
+- Same color.
+- Same design.
+- Same orientation logic.
+- Same ownership.
+- Same hand or pocket used.
+
+Objects must not:
+
+- Appear before they are introduced.
+- Appear magically.
+- Float without support.
+- Multiply.
+- Disappear.
+- Change color.
+- Change size.
+- Switch hands.
+- Switch pockets.
+- Teleport.
+- Pass through the body.
+
+====================================================
+ENVIRONMENT LOCK
+====================================================
+
+Use the supplied environment reference exactly.
+
+Preserve throughout all frames:
+
+- Same background.
+- Same ground.
+- Same road.
+- Same buildings.
+- Same trees.
+- Same vegetation.
+- Same props.
+- Same horizon.
+- Same camera height.
+- Same perspective.
+- Same lighting direction.
+- Same shadow direction.
+- Same weather.
+- Same atmosphere.
+
+Unless the new scene specifically requires environmental movement, the environment must remain completely stationary.
+
+Do not randomly move, add, remove, or redesign background elements.
+
+====================================================
+CAMERA LOCK
+====================================================
+
+Follow the CAMERA instruction written in the SCENE INPUT section.
+
+Unless a camera movement is explicitly requested, keep the camera completely static.
+
+Do not:
+
+- Zoom.
+- Pan.
+- Rotate.
+- Shake.
+- Reframe.
+- Change focal length.
+- Change perspective.
+- Change horizon position.
+- Change camera height.
+- Move the background.
+- Shift characters to compensate for framing.
+
+Character motion must occur inside the established camera composition.
+
+====================================================
+ANIMATION CONTINUITY
+====================================================
+
+The 12 frames must depict one continuous action.
+
+Each neighboring frame must connect naturally.
+
+Maintain:
+
+- Smooth body movement.
+- Smooth hand movement.
+- Smooth eye movement.
+- Smooth facial-expression changes.
+- Natural weight distribution.
+- Natural balance.
+- Believable joint movement.
+- Correct hand-to-object interaction.
+- Consistent character positions.
+
+Do not create 12 unrelated illustrations.
+
+Do not use random pose changes.
+
+Do not jump directly from the starting pose to the ending pose.
+
+Do not repeat nearly identical idle frames unless the scene specifically requires a pause.
+
+Every frame must visibly contribute to the new action.
+
+====================================================
+MOTION PATH RULE
+====================================================
+
+Any moving hand, arm, leg, head, body, or object must follow one continuous path.
+
+For example:
+
+Resting position
+→ preparation
+→ movement begins
+→ movement continues
+→ main action
+→ action completes
+→ final transition pose
+
+Do not teleport body parts or objects between frames.
+
+Do not suddenly switch which hand performs the action.
+
+Do not reverse movement direction without narrative reason.
+
+====================================================
+EMOTIONAL TIMING RULE
+====================================================
+
+Character reactions must happen only after the event that causes them.
+
+Characters must not react before they see or understand the action.
+
+Use gradual progression:
+
+- Initial state.
+- First awareness.
+- Growing reaction.
+- Clear emotional change.
+- Final emotional state.
+
+Do not make every character react identically at the same moment unless explicitly requested.
+
+Keep reactions natural, readable, and consistent with the story.
+
+====================================================
+FRAME-BY-FRAME ACTION
+====================================================
+
+Frame 1:
+
+[Continue exactly from the supplied previous final frame or describe the exact starting pose]
+
+Frame 2:
+
+[Describe the first small movement of the new action]
+
+Frame 3:
+
+[Describe the next movement]
+
+Frame 4:
+
+[Describe the next movement]
+
+Frame 5:
+
+[Describe the next movement]
+
+Frame 6:
+
+[Describe the next movement]
+
+Frame 7:
+
+[Describe the main action beginning]
+
+Frame 8:
+
+[Describe the main action developing]
+
+Frame 9:
+
+[Describe the main action becoming clearly visible]
+
+Frame 10:
+
+[Describe the action approaching completion]
+
+Frame 11:
+
+[Describe the nearly completed action and preparation for the final pose]
+
+Frame 12:
+
+[Describe the exact final pose and how it connects to the next sprite sheet]
+
+====================================================
+MANDATORY ACTION CHECK
+====================================================
+
+Before generating the image, verify:
+
+- Frame 1 matches the required starting state.
+- Frames 2–11 show the new action progressing.
+- Frame 12 matches the required ending state.
+- The previous scene is not repeated.
+- Every mandatory action is visibly shown.
+- The action order is correct.
+- No required movement is skipped.
+- No character changes identity.
+- No object changes design.
+- No background element moves unexpectedly.
+- No artwork crosses a white separator.
+- All 12 black cells are filled.
+
+A result that preserves the composition but does not perform the new action is incorrect.
+
+A result that repeats the previous scene is incorrect.
+
+A result that only changes facial expressions while ignoring the required physical action is incorrect.
+
+====================================================
+VISUAL STYLE
+====================================================
+
+Match the supplied references exactly.
+
+Maintain throughout all frames:
+
+- Same art style.
+- Same rendering quality.
+- Same materials.
+- Same textures.
+- Same lighting.
+- Same color balance.
+- Same character design language.
+- Same environment design language.
+
+Do not change style between cells.
+
+Do not reinterpret the references in a different artistic style.
+
+====================================================
+FINAL OUTPUT REQUIREMENTS
+====================================================
+
+Output only the completed sprite sheet.
+
+Use the exact supplied blank template as the base.
+
+Preserve the original canvas dimensions and grid geometry exactly.
+
+Modify only the black interiors of the 12 cells.
+
+The white grid, white margins, and white separators must remain pixel-perfect and completely unchanged.
+
+No artwork may appear outside the black cell interiors.
+
+No character, body part, object, shadow, lighting effect, particle, or background element may cross or cover a white separator.
+
+The final image must contain exactly:
+
+- 4 columns.
+- 3 rows.
+- 12 continuous animation frames.
+- One clear new action sequence.
+- A seamless Frame 1 starting transition.
+- A clear Frame 12 ending transition.

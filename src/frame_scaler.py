@@ -1,31 +1,124 @@
-"""Frame'leri hedef video boyutuna getirir — yalnızca padding / gerekirse contain scale."""
+"""Frame'leri hedef video boyutuna getirir — beyaz kenar trim + merkez kırpma."""
 
 from __future__ import annotations
 
+import numpy as np
 from PIL import Image
 
+from src.config import GRID_LINE_MAX_COLOR_DELTA, GRID_LINE_WHITE_MIN
 from src.sprite_processor import SpriteProcessingError, ensure_even_dimensions
+
+# Bir satır/sütunun "beyaz kenar" sayılması için gereken beyaz piksel oranı.
+TRIM_WHITE_ROW_FRACTION = 0.90
+# Kenar başına maksimum trim: hücre boyutunun oranı (içerik koruması).
+TRIM_MAX_RATIO = 0.08
 
 
 def sample_pad_color(frame: Image.Image) -> tuple[int, int, int, int]:
-    """Kenar piksellerinden padding rengi."""
-    rgba = frame.convert("RGBA")
-    width, height = rgba.size
+    """Kenar piksellerinin medyanından padding rengi."""
+    rgba = np.asarray(frame.convert("RGBA"))
+    height, width = rgba.shape[:2]
     if width < 1 or height < 1:
         return (0, 0, 0, 255)
-    pixels = rgba.load()
-    samples = [
-        pixels[0, 0],
-        pixels[width - 1, 0],
-        pixels[0, height - 1],
-        pixels[width - 1, height - 1],
-    ]
-    return (
-        sum(p[0] for p in samples) // len(samples),
-        sum(p[1] for p in samples) // len(samples),
-        sum(p[2] for p in samples) // len(samples),
-        sum(p[3] for p in samples) // len(samples),
+    border = np.concatenate(
+        [
+            rgba[0, :, :],
+            rgba[-1, :, :],
+            rgba[:, 0, :],
+            rgba[:, -1, :],
+        ],
+        axis=0,
     )
+    median = np.median(border, axis=0)
+    return tuple(int(round(v)) for v in median)
+
+
+def _white_border_mask(frame: Image.Image) -> np.ndarray:
+    """Beyaza yakın pikselleri işaretler (grid çizgisi eşikleri)."""
+    rgb = np.asarray(frame.convert("RGB")).astype(np.int16)
+    r = rgb[:, :, 0]
+    g = rgb[:, :, 1]
+    b = rgb[:, :, 2]
+    lum = (r + g + b) / 3.0
+    spread = np.maximum(np.maximum(r, g), b) - np.minimum(np.minimum(r, g), b)
+    return (lum >= GRID_LINE_WHITE_MIN) & (spread <= GRID_LINE_MAX_COLOR_DELTA)
+
+
+def _leading_white_count(profile: np.ndarray, max_trim: int) -> int:
+    """Baştan itibaren beyaz sayılan ardışık satır/sütun sayısı."""
+    count = 0
+    for value in profile[:max_trim]:
+        if value >= TRIM_WHITE_ROW_FRACTION:
+            count += 1
+        else:
+            break
+    return count
+
+
+def trim_white_borders(
+    frame: Image.Image,
+    *,
+    max_trim_ratio: float = TRIM_MAX_RATIO,
+) -> Image.Image:
+    """
+    Kenarlardaki beyaz grid çizgisi kalıntılarını kırpar.
+
+    Her kenardan içeri doğru tarar; satır/sütunun >=%90'ı beyaza yakın ise
+    kırpılır. Kenar başına trim, boyutun max_trim_ratio'su ile sınırlıdır.
+    """
+    mask = _white_border_mask(frame)
+    height, width = mask.shape
+    if height < 4 or width < 4:
+        return frame
+
+    col_white = mask.mean(axis=0)  # sütun başına beyaz oranı
+    row_white = mask.mean(axis=1)  # satır başına beyaz oranı
+
+    max_trim_x = max(1, int(width * max_trim_ratio))
+    max_trim_y = max(1, int(height * max_trim_ratio))
+
+    left = _leading_white_count(col_white, max_trim_x)
+    right = _leading_white_count(col_white[::-1], max_trim_x)
+    top = _leading_white_count(row_white, max_trim_y)
+    bottom = _leading_white_count(row_white[::-1], max_trim_y)
+
+    if left == 0 and right == 0 and top == 0 and bottom == 0:
+        return frame
+
+    return frame.crop((left, top, width - right, height - bottom))
+
+
+def even_floor_dimensions(size: tuple[int, int]) -> tuple[int, int]:
+    """Merkez kırpma hedefi için çift sayıya AŞAĞI yuvarlar."""
+    width, height = size
+    width -= width % 2
+    height -= height % 2
+    if width < 2 or height < 2:
+        raise SpriteProcessingError("Video boyutu çok küçük.")
+    return width, height
+
+
+def crop_frame_center(
+    frame: Image.Image,
+    target_size: tuple[int, int],
+) -> Image.Image:
+    """
+    Frame'i hedef boyuta merkezden kırparak getirir.
+
+    Frame hedeften küçükse (beklenmez) güvenlik ağı olarak padding uygulanır.
+    """
+    target_w, target_h = target_size
+    src = frame.convert("RGBA")
+
+    if src.width == target_w and src.height == target_h:
+        return src
+
+    if src.width < target_w or src.height < target_h:
+        return pad_frame_top_left(src, (target_w, target_h))
+
+    left = (src.width - target_w) // 2
+    top = (src.height - target_h) // 2
+    return src.crop((left, top, left + target_w, top + target_h))
 
 
 def pad_frame_top_left(
@@ -33,11 +126,11 @@ def pad_frame_top_left(
     target_size: tuple[int, int],
 ) -> Image.Image:
     """
-    Frame'i hedef boyuta getirir.
+    Frame'i hedef boyuta getirir (güvenlik ağı).
 
     - Center crop YOK
     - İçeriği (0,0)'a yapıştırır (kaydırma/stabilize yok)
-    - Küçükse sağ/alt padding
+    - Küçükse sağ/alt padding (kenar-medyan rengi)
     - Büyükse LANCZOS contain (stretch yok), sonra padding
     """
     target_w, target_h = ensure_even_dimensions(target_size)
@@ -64,19 +157,19 @@ def normalize_frames_to_video_size(
     video_size: tuple[int, int] | None = None,
 ) -> list[Image.Image]:
     """
-    Frame boyutlarını video için hizalar.
+    Frame boyutlarını video için hizalar (merkez kırpma, padding yok).
 
-    video_size None ise ortak max(w)/max(h) kullanılır (yalnızca padding).
-    Center crop uygulanmaz.
+    video_size None ise ortak min(w)/min(h) (çift'e aşağı yuvarlanmış)
+    kullanılır; her frame bu hedefe merkezden kırpılır.
     """
     if not frames:
         raise SpriteProcessingError("Normalize edilecek frame yok.")
 
     if video_size is None:
-        max_w = max(frame.width for frame in frames)
-        max_h = max(frame.height for frame in frames)
-        target = ensure_even_dimensions((max_w, max_h))
+        min_w = min(frame.width for frame in frames)
+        min_h = min(frame.height for frame in frames)
+        target = even_floor_dimensions((min_w, min_h))
     else:
-        target = ensure_even_dimensions(video_size)
+        target = even_floor_dimensions(video_size)
 
-    return [pad_frame_top_left(frame, target) for frame in frames]
+    return [crop_frame_center(frame, target) for frame in frames]

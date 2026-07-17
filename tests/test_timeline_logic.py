@@ -10,9 +10,14 @@ from src.timeline_models import (
     MEDIA_TYPE_VIDEO,
     MIN_TIMELINE_DURATION,
     TimelineClip,
+    assign_audio_lanes,
     build_atempo_chain,
+    clamp_move_in_track,
     clamp_timeline_duration,
+    max_resize_duration,
+    pack_sequentially,
     snap_time,
+    split_audio_clip,
     total_timeline_duration,
 )
 
@@ -117,18 +122,213 @@ class AtempoChainTests(unittest.TestCase):
                 self.assertLessEqual(factor, 2.0)
 
 
+class ExtractAudioCommandTests(unittest.TestCase):
+    def test_command_shape(self) -> None:
+        from src.timeline_export import build_extract_audio_command
+
+        cmd = build_extract_audio_command(
+            Path("temp/preview.mp4"), Path("temp/preview.ogg")
+        )
+        self.assertIn("-vn", cmd)
+        self.assertIn("libvorbis", cmd)
+        self.assertEqual(cmd[-1], str(Path("temp/preview.ogg")))
+        self.assertIn(str(Path("temp/preview.mp4")), cmd)
+
+
 class TotalDurationTests(unittest.TestCase):
-    def test_both_clips(self) -> None:
+    def test_multiple_clips(self) -> None:
         video = _clip(MEDIA_TYPE_VIDEO, original=10.0, start=0.0, duration=10.0)
         audio = _clip(MEDIA_TYPE_AUDIO, original=8.0, start=5.0, duration=8.0)
-        self.assertAlmostEqual(total_timeline_duration(video, audio), 13.0)
+        self.assertAlmostEqual(total_timeline_duration([video, audio]), 13.0)
 
-    def test_video_only(self) -> None:
+    def test_single_clip(self) -> None:
         video = _clip(MEDIA_TYPE_VIDEO, original=10.0, start=2.0, duration=5.0)
-        self.assertAlmostEqual(total_timeline_duration(video, None), 7.0)
+        self.assertAlmostEqual(total_timeline_duration([video, None]), 7.0)
 
     def test_empty(self) -> None:
-        self.assertAlmostEqual(total_timeline_duration(None, None), 0.0)
+        self.assertAlmostEqual(total_timeline_duration([]), 0.0)
+
+
+class AudioLaneTests(unittest.TestCase):
+    def test_non_overlapping_share_lane(self) -> None:
+        a = _clip(MEDIA_TYPE_AUDIO, original=5.0, start=0.0, duration=5.0)
+        b = _clip(MEDIA_TYPE_AUDIO, original=5.0, start=5.0, duration=5.0)
+        self.assertEqual(assign_audio_lanes([a, b]), [0, 0])
+
+    def test_overlapping_get_different_lanes(self) -> None:
+        a = _clip(MEDIA_TYPE_AUDIO, original=5.0, start=0.0, duration=5.0)
+        b = _clip(MEDIA_TYPE_AUDIO, original=5.0, start=2.0, duration=5.0)
+        lanes = assign_audio_lanes([a, b])
+        self.assertNotEqual(lanes[0], lanes[1])
+
+    def test_chain_of_three(self) -> None:
+        # a: 0-6, b: 2-8, c: 7-10 → c, a ile çakışmaz ama b ile çakışır.
+        a = _clip(MEDIA_TYPE_AUDIO, original=6.0, start=0.0, duration=6.0)
+        b = _clip(MEDIA_TYPE_AUDIO, original=6.0, start=2.0, duration=6.0)
+        c = _clip(MEDIA_TYPE_AUDIO, original=3.0, start=7.0, duration=3.0)
+        lanes = assign_audio_lanes([a, b, c])
+        self.assertNotEqual(lanes[0], lanes[1])
+        self.assertEqual(lanes[2], lanes[0])  # c en üstteki boş şeride döner
+
+    def test_empty(self) -> None:
+        self.assertEqual(assign_audio_lanes([]), [])
+
+
+class TrackOverlapTests(unittest.TestCase):
+    def _three(self) -> list[TimelineClip]:
+        return [
+            _clip(MEDIA_TYPE_VIDEO, original=5.0, start=0.0, duration=5.0),
+            _clip(MEDIA_TYPE_VIDEO, original=5.0, start=5.0, duration=5.0),
+            _clip(MEDIA_TYPE_VIDEO, original=5.0, start=10.0, duration=5.0),
+        ]
+
+    def test_move_clamped_between_neighbors(self) -> None:
+        clips = self._three()
+        middle = clips[1]
+        # Sola aşırı taşıma → önceki klibin bitişine dayanır.
+        self.assertAlmostEqual(clamp_move_in_track(clips, middle, -3.0), 5.0)
+        # Sağa aşırı taşıma → sonraki klip başlangıcı - kendi süresi.
+        self.assertAlmostEqual(clamp_move_in_track(clips, middle, 50.0), 5.0)
+
+    def test_move_first_clip_clamped_to_zero(self) -> None:
+        clips = self._three()
+        self.assertAlmostEqual(clamp_move_in_track(clips, clips[0], -5.0), 0.0)
+
+    def test_move_last_clip_unbounded_right(self) -> None:
+        clips = self._three()
+        self.assertAlmostEqual(clamp_move_in_track(clips, clips[2], 42.0), 42.0)
+
+    def test_single_clip_free(self) -> None:
+        clip = _clip(MEDIA_TYPE_VIDEO, original=5.0, start=0.0, duration=5.0)
+        self.assertAlmostEqual(clamp_move_in_track([clip], clip, 7.0), 7.0)
+
+    def test_resize_limited_by_next_clip(self) -> None:
+        clips = self._three()
+        # Orta klip 5-10 arasında; sonraki 10'da başlıyor → max süre 5.
+        self.assertAlmostEqual(max_resize_duration(clips, clips[1]), 5.0)
+
+    def test_resize_last_clip_unlimited(self) -> None:
+        clips = self._three()
+        self.assertEqual(max_resize_duration(clips, clips[2]), float("inf"))
+
+
+class SliceSpeedTests(unittest.TestCase):
+    def test_slice_speed(self) -> None:
+        clip = TimelineClip(
+            file_path=Path("dummy.wav"),
+            media_type=MEDIA_TYPE_AUDIO,
+            original_duration=10.0,
+            source_start=1.0,
+            source_duration=4.0,
+            timeline_duration=2.0,
+        )
+        self.assertAlmostEqual(clip.speed, 2.0)
+        self.assertAlmostEqual(clip.source_end, 5.0)
+
+    def test_default_slice_is_full_file(self) -> None:
+        clip = _clip(MEDIA_TYPE_AUDIO, original=8.0)
+        self.assertAlmostEqual(clip.source_start, 0.0)
+        self.assertAlmostEqual(clip.source_duration, 8.0)
+        self.assertAlmostEqual(clip.timeline_duration, 8.0)
+
+    def test_clamp_uses_source_duration(self) -> None:
+        clip = TimelineClip(
+            file_path=Path("dummy.wav"),
+            media_type=MEDIA_TYPE_AUDIO,
+            original_duration=100.0,
+            source_duration=10.0,
+        )
+        # 10s dilim / 10x = 1.0s alt sınır; 10s / 0.1x = 100s üst sınır.
+        self.assertAlmostEqual(clamp_timeline_duration(clip, 0.1), 1.0)
+        self.assertAlmostEqual(clamp_timeline_duration(clip, 500.0), 100.0)
+
+
+class SplitAudioClipTests(unittest.TestCase):
+    def _audio(self) -> TimelineClip:
+        return TimelineClip(
+            file_path=Path("dummy.wav"),
+            media_type=MEDIA_TYPE_AUDIO,
+            original_duration=10.0,
+            timeline_start=2.0,
+            timeline_duration=5.0,  # hız 2.0x
+        )
+
+    def test_split_source_and_timeline_values(self) -> None:
+        clip = self._audio()
+        second = split_audio_clip(clip, 6.0)
+        self.assertAlmostEqual(clip.source_start, 0.0)
+        self.assertAlmostEqual(clip.source_duration, 6.0)
+        self.assertAlmostEqual(clip.timeline_duration, 3.0)
+        self.assertAlmostEqual(second.source_start, 6.0)
+        self.assertAlmostEqual(second.source_duration, 4.0)
+        self.assertAlmostEqual(second.timeline_duration, 2.0)
+
+    def test_split_parts_are_adjacent(self) -> None:
+        clip = self._audio()
+        second = split_audio_clip(clip, 6.0)
+        self.assertAlmostEqual(clip.timeline_end, second.timeline_start)
+
+    def test_split_preserves_speed(self) -> None:
+        clip = self._audio()
+        second = split_audio_clip(clip, 6.0)
+        self.assertAlmostEqual(clip.speed, 2.0)
+        self.assertAlmostEqual(second.speed, 2.0)
+
+    def test_split_near_edge_raises(self) -> None:
+        with self.assertRaises(ValueError):
+            split_audio_clip(self._audio(), 0.1)
+        with self.assertRaises(ValueError):
+            split_audio_clip(self._audio(), 9.9)
+
+    def test_split_video_raises(self) -> None:
+        with self.assertRaises(ValueError):
+            split_audio_clip(_clip(MEDIA_TYPE_VIDEO, original=10.0), 5.0)
+
+    def test_split_split_part_again(self) -> None:
+        clip = self._audio()
+        second = split_audio_clip(clip, 6.0)
+        third = split_audio_clip(second, 2.0)
+        self.assertAlmostEqual(second.source_start, 6.0)
+        self.assertAlmostEqual(second.source_duration, 2.0)
+        self.assertAlmostEqual(third.source_start, 8.0)
+        self.assertAlmostEqual(third.source_duration, 2.0)
+        self.assertAlmostEqual(second.timeline_end, third.timeline_start)
+
+
+class ExportAtrimTests(unittest.TestCase):
+    def test_atrim_in_export_command(self) -> None:
+        from src.ffmpeg_utils import MediaInfo
+        from src.timeline_export import build_export_command
+
+        video = _clip(MEDIA_TYPE_VIDEO, original=10.0, duration=10.0)
+        audio = TimelineClip(
+            file_path=Path("dummy.wav"),
+            media_type=MEDIA_TYPE_AUDIO,
+            original_duration=10.0,
+            timeline_start=1.0,
+            timeline_duration=3.0,
+            source_start=2.5,
+            source_duration=6.0,
+        )
+        info = MediaInfo(
+            duration=10.0, width=320, height=240, fps=25.0, has_video=True
+        )
+        cmd = build_export_command([video], [audio], info, Path("out.mp4"))
+        filter_complex = cmd[cmd.index("-filter_complex") + 1]
+        self.assertIn("atrim=start=2.500:duration=6.000", filter_complex)
+        self.assertIn("asetpts=PTS-STARTPTS", filter_complex)
+        self.assertIn("adelay=1000:all=1", filter_complex)
+
+
+class PackSequentiallyTests(unittest.TestCase):
+    def test_pack_removes_gaps_preserves_order(self) -> None:
+        a = _clip(MEDIA_TYPE_VIDEO, original=5.0, start=3.0, duration=5.0)
+        b = _clip(MEDIA_TYPE_VIDEO, original=4.0, start=20.0, duration=4.0)
+        c = _clip(MEDIA_TYPE_VIDEO, original=2.0, start=0.5, duration=2.0)
+        pack_sequentially([a, b, c])
+        self.assertAlmostEqual(c.timeline_start, 0.0)
+        self.assertAlmostEqual(a.timeline_start, 2.0)
+        self.assertAlmostEqual(b.timeline_start, 7.0)
 
 
 if __name__ == "__main__":

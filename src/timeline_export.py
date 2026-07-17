@@ -26,60 +26,136 @@ class ExportError(Exception):
     """Export sırasında oluşan hatalar."""
 
 
+def build_extract_audio_command(mp4_path: Path, ogg_path: Path) -> list[str]:
+    """MP4'ten sesi OGG (libvorbis) olarak çıkaran FFmpeg komutunu üretir."""
+    ffmpeg = find_ffmpeg()
+    return [
+        ffmpeg, "-y",
+        "-i", str(mp4_path),
+        "-vn",
+        "-c:a", "libvorbis",
+        "-v", "error",
+        str(ogg_path),
+    ]
+
+
+def extract_preview_audio(mp4_path: Path, ogg_path: Path) -> bool:
+    """
+    Önizleme MP4'ünün ses izini OGG dosyasına çıkarır.
+
+    Ses izi yoksa veya çıkarma başarısız olursa False döner (dosya üretilmez);
+    pygame.mixer.music OGG'de güvenilir seek desteği sunduğu için bu format seçildi.
+    """
+    ogg_path.unlink(missing_ok=True)
+    cmd = build_extract_audio_command(mp4_path, ogg_path)
+    result = subprocess.run(
+        cmd,
+        capture_output=True,
+        creationflags=SUBPROCESS_FLAGS,
+    )
+    if result.returncode != 0 or not ogg_path.exists():
+        logger.info(
+            "Önizleme sesi çıkarılamadı (ses izi olmayabilir): %s",
+            result.stderr.decode(errors="replace")[-200:],
+        )
+        ogg_path.unlink(missing_ok=True)
+        return False
+    return True
+
+
 def build_export_command(
-    video: TimelineClip,
-    audio: Optional[TimelineClip],
-    video_info: MediaInfo,
+    video_clips: list[TimelineClip],
+    audio_clips: list[TimelineClip],
+    base_info: MediaInfo,
     output_path: Path,
     *,
     preview: bool = False,
 ) -> list[str]:
     """
-    Timeline'ı MP4'e çeviren FFmpeg komutunu üretir.
+    Çoklu klipli timeline'ı MP4'e çeviren FFmpeg komutunu üretir.
 
-    Video hızı setpts, ses hızı atempo zinciri ile değişir; başlangıç
-    offset'leri videoda siyah kare (tpad), seste sessizlik (adelay) ekler.
-    Çıkış süresi -t ile timeline'dan hesaplanır; -shortest kullanılmaz.
+    Videolar hızları setpts ile değiştirilip siyah zemin üzerine kendi
+    başlangıç zamanlarında overlay edilir (çakışmadıkları varsayılır).
+    Sesler atempo + adelay sonrası amix ile karıştırılır. Çıkış süresi
+    -t ile timeline'dan hesaplanır; -shortest kullanılmaz.
     """
+    if not video_clips:
+        raise ExportError("Export için en az bir video gerekli.")
+
     ffmpeg = find_ffmpeg()
-    total = total_timeline_duration(video, audio)
+    total = total_timeline_duration([*video_clips, *audio_clips])
     if total <= 0:
         raise ExportError("Timeline boş; export edilecek içerik yok.")
 
-    fps = video_info.fps or 25.0
-
-    cmd: list[str] = [ffmpeg, "-y", "-i", str(video.file_path)]
-    if audio is not None:
-        cmd += ["-i", str(audio.file_path)]
-
-    # --- Video zinciri ---
-    video_filters = [f"setpts=(PTS-STARTPTS)/{video.speed:.6f}", f"fps={fps:.6f}"]
+    fps = base_info.fps or 25.0
+    width = base_info.width or 1280
+    height = base_info.height or 720
     if preview:
-        video_filters.append(f"scale=-2:{PREVIEW_HEIGHT}")
-    if video.timeline_start > 0:
-        video_filters.append(
-            f"tpad=start_duration={video.timeline_start:.3f}"
-            f":start_mode=add:color=black"
-        )
-    end_gap = total - video.timeline_end
-    if end_gap > 0.001:
-        video_filters.append(
-            f"tpad=stop_duration={end_gap:.3f}:stop_mode=add:color=black"
-        )
-    filter_parts = [f"[0:v]{','.join(video_filters)}[vout]"]
+        scale = PREVIEW_HEIGHT / height
+        height = PREVIEW_HEIGHT
+        width = max(2, int(width * scale) // 2 * 2)
 
-    # --- Ses zinciri ---
-    if audio is not None:
-        audio_filters = [build_atempo_chain(audio.speed)]
-        if audio.timeline_start > 0:
-            delay_ms = int(round(audio.timeline_start * 1000))
-            audio_filters.append(f"adelay={delay_ms}:all=1")
-        audio_filters.append("apad")
-        filter_parts.append(f"[1:a]{','.join(audio_filters)}[aout]")
+    cmd: list[str] = [ffmpeg, "-y"]
+    for clip in (*video_clips, *audio_clips):
+        cmd += ["-i", str(clip.file_path)]
+
+    filter_parts: list[str] = []
+
+    # --- Video zinciri: siyah zemin + her klip overlay ---
+    filter_parts.append(
+        f"color=black:s={width}x{height}:r={fps:.6f}:d={total:.3f}[base0]"
+    )
+    for index, clip in enumerate(video_clips):
+        chain = (
+            f"[{index}:v]"
+            f"setpts=(PTS-STARTPTS)/{clip.speed:.6f},"
+            f"fps={fps:.6f},"
+            f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
+            f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,"
+            f"trim=duration={clip.timeline_duration:.3f},"
+            f"setpts=PTS+{clip.timeline_start:.3f}/TB"
+            f"[v{index}]"
+        )
+        filter_parts.append(chain)
+        filter_parts.append(
+            f"[base{index}][v{index}]overlay=eof_action=pass[base{index + 1}]"
+        )
+    last_base = f"base{len(video_clips)}"
+    filter_parts.append(f"[{last_base}]null[vout]")
+
+    # --- Ses zinciri: her klip atempo+adelay, çoklu ise amix ---
+    if audio_clips:
+        audio_labels: list[str] = []
+        for offset, clip in enumerate(audio_clips):
+            input_index = len(video_clips) + offset
+            audio_filters = [
+                # Kaynak dilimi (bölünmüş klipler dosyanın bir bölümünü çalar).
+                f"atrim=start={clip.source_start:.3f}"
+                f":duration={clip.source_duration:.3f}",
+                "asetpts=PTS-STARTPTS",
+                build_atempo_chain(clip.speed),
+            ]
+            if clip.timeline_start > 0:
+                delay_ms = int(round(clip.timeline_start * 1000))
+                audio_filters.append(f"adelay={delay_ms}:all=1")
+            label = f"a{offset}"
+            filter_parts.append(
+                f"[{input_index}:a]{','.join(audio_filters)}[{label}]"
+            )
+            audio_labels.append(f"[{label}]")
+
+        if len(audio_labels) > 1:
+            filter_parts.append(
+                f"{''.join(audio_labels)}"
+                f"amix=inputs={len(audio_labels)}:duration=longest:normalize=0,"
+                f"apad[aout]"
+            )
+        else:
+            filter_parts.append(f"{audio_labels[0]}apad[aout]")
 
     cmd += ["-filter_complex", ";".join(filter_parts)]
     cmd += ["-map", "[vout]"]
-    if audio is not None:
+    if audio_clips:
         cmd += ["-map", "[aout]", "-c:a", "aac", "-b:a", "192k"]
     else:
         cmd += ["-an"]
